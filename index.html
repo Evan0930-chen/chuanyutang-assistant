@@ -408,6 +408,7 @@ const base = () => ({
 const AGO = {r3: 0, r2: 1, r1: 4, r4: 20}, tsOf = it => it.demo ? Date.now() - (AGO[it.id] || 0) * 864e5 : it.ts || 0;
 const RDAYS = [[3, '3 天內'], [7, '一個禮拜內'], [14, '兩個禮拜內'], [30, '一個月內'], [90, '三個月內']];
 const spanFrom = () => { const d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - S.rdays); return d.getTime(); };
+const older = () => { const L = S.items.filter(i => onMap(i) && !within(i) && tsOf(i) >= Date.now() - KEPT && ['wait', 'ready'].includes(eff(i))); return {n: L.length, bad: L.filter(i => i.bad).length}; };     // 選的時間以前、三個月內還沒回的
 const within = it => tsOf(it) >= spanFrom(), spanSay = () => RDAYS.find(x => x[0] === S.rdays)[1];
 /* 回覆那頁只看 Google 地圖的評論；RSTAR 是選了幾星，0 是全部，離開這一頁就回到全部 */
 let RSTAR = 0;
@@ -562,10 +563,21 @@ let S = base();
 let AI = null, IMG = false, DL = null, BUSY = false, UNDO = null, resetArm = false, editing = null, warned = false, armT;
 let noteGain = () => {};                                 // 記下當時的成本，後面才定義
 let BACKUP = null, LEAVING = false;                      // 選好、還沒確定要還原的備份；正在重新打開，不要再存
+/* 同時開兩個分頁：別的分頁存過的先接進來，這裡沒動過的用它的，才不會互相蓋掉。看哪一頁、填到一半的字，各分頁自己的 */
+const OWN = ['open', 'buf', 'staffTab', 'shopTab', 'packTab', 'rview', 'span', 'pv', 'rdays'];
+let RAW = ls.get(KEY), SNAP = JSON.stringify(S);         // 上次讀到或存進去的整份
+const pickUp = () => {
+  const raw = ls.get(KEY); if (raw == null || raw === RAW) return false;
+  let o = null; try { o = JSON.parse(raw); } catch (e) {} if (!isObj(o) || o.v !== S.v) return false;
+  const was = JSON.parse(SNAP), same = (a, b) => JSON.stringify(a) === JSON.stringify(b); let n = 0;
+  for (const k of new Set([...Object.keys(S), ...Object.keys(o)])) if (!OWN.includes(k) && same(S[k], was[k]) && !same(S[k], o[k])) { if (k in o) S[k] = o[k]; else delete S[k]; n++; }
+  RAW = SNAP = raw; return n > 0;
+};
 const save = () => {
   if (LEAVING) return true;
-  noteGain();
-  if (ls.set(KEY, JSON.stringify(S))) return true;
+  if (pickUp()) setTimeout(() => calmRender());
+  noteGain(); const s = JSON.stringify(S);
+  if (ls.set(KEY, s)) { RAW = SNAP = s; return true; }
   if (warned) return false;
   warned = true; setTimeout(() => toast('這個瀏覽器存不進去，關掉頁面後，改過的東西會不見', {sticky:true}), 4500);
   return false;
@@ -1965,10 +1977,10 @@ V.today = () => {
   const t = new Date(), old = oldWeek(), P = S.items.filter(i => i.g === 'pack' && eff(i) !== 'skip'), R = pool('rev');
   const Q = queue(), waitP = old ? [] : P.filter(i => eff(i) === 'wait'), late = waitP.filter(i => dueOf(i) <= t).length;
   const waitR = R.filter(i => eff(i) === 'wait'), badR = waitR.filter(i => i.bad).length, readyR = R.filter(i => eff(i) === 'ready').length;
-  const rs = newRises(), more = vegCost('now') - vegCost('prev'), cnt = k => P.filter(i => eff(i) === k).length;
+  const oldR = older(), rs = newRises(), more = vegCost('now') - vegCost('prev'), cnt = k => P.filter(i => eff(i) === k).length;
   const tasks = [
     waitP.length ? ['pack', `有 ${waitP.length} 則文案還沒確認${late ? `，${late} 則的建議時間已經過了` : ''}`] : 0,
-    waitR.length ? ['reviews', `${spanSay()}有 ${waitR.length} 則留言還沒回${badR ? `，含 ${badR} 則負評` : ''}`] : 0,
+    waitR.length || oldR.n ? ['reviews', [waitR.length ? `${spanSay()}有 ${waitR.length} 則留言還沒回${badR ? `，含 ${badR} 則負評` : ''}` : '', oldR.n ? `更早還有 ${oldR.n} 則沒回${oldR.bad ? `，含 ${oldR.bad} 則負評` : ''}` : ''].filter(Boolean).join('；')] : 0,
     readyR ? ['reviews', `有 ${readyR} 則回覆確認好了，還沒貼出去`] : 0,
     rs.length ? ['slip', `${rs.map(r => r.n).join('、')}漲價${more >= .05 ? `，每鍋成本多了約 ${more.toFixed(1)} 元` : ''}`] : 0
   ].filter(Boolean);
@@ -2087,7 +2099,7 @@ const gmapHTML = () => {
     <p class="soft">用你 claude.ai 上的 Firecrawl 連接器讀公開的評論，只讀不寫。第一次會問你要不要允許。</p>`);
 };
 V.reviews = () => {
-  const all = revList(), done = RTAB === 'done', T = all.filter(within), R = T.filter(starOk), fin = R.filter(over).length, todo = R.length - fin, B = blanks(), demo = all.some(i => i.demo), G = S.gmap;
+  const all = revList(), done = RTAB === 'done', T = all.filter(within), R = T.filter(starOk), fin = R.filter(over).length, todo = R.length - fin, B = blanks(), demo = all.some(i => i.demo), G = S.gmap, old = older();
   const side = T.filter(i => over(i) === done), L = side.filter(starOk); if (done) L.sort((a, b) => finOf(b) - finOf(a));
   const tab = (k, t, n) => `<button class="btn" type="button" data-act="revTab" data-k="${k}" aria-pressed="${RTAB === k}">${t} ${n}</button>`;
   const none = `${spanSay()}${RSTAR ? `沒有${done ? '已完成' : '還沒寫'}的 ${RSTAR} 星評論。` : done ? '還沒有處理好的。' : fin ? '的都回完了。' : '沒有要回的評論。'}`;
@@ -2096,6 +2108,7 @@ V.reviews = () => {
   <p class="mute">${done ? '最近處理的排最上面。' : '負評排最上面，點開就能寫回覆。'}${AI ? '' : `${demo ? '示範草稿不會跟著語氣改，' : ''}在 claude.ai 打開才能${demo ? '重寫' : '幫你寫草稿'}。`}</p>
   ${gmapHTML()}
   <div class="seg" role="group" aria-label="評論分類">${tab('todo', '還沒寫', todo)}${tab('done', '已完成', fin)}</div>
+  ${!done && old.n ? `<p><span${old.bad ? ' class="err"' : ''}>${old.bad ? '▲ ' : ''}更早還有 ${old.n} 則沒回${old.bad ? `，含 ${old.bad} 則負評` : ''}。</span><button class="link" data-act="revOld">一起看</button></p>` : ''}
   <div class="cells"><label>多久以內<select id="rv-days">${RDAYS.map(([n, t]) => `<option value="${n}"${n === S.rdays ? ' selected' : ''}>${t}</option>`).join('')}</select></label>
     <label>幾顆星<select id="rv-star"><option value="0">全部星級（${side.length}）</option>${[5, 4, 3, 2, 1].map(n => `<option value="${n}"${n === RSTAR ? ' selected' : ''}>${n} 星（${side.filter(i => i.stars === n).length}）</option>`).join('')}</select></label></div>
   ${!done && AI && B.length > 1 ? `<div class="row"><button class="btn main" data-act="draftAll"${BUSY ? ' aria-disabled="true"' : ''}>${BUSY === 'draft' ? '正在寫草稿…' : `幫我寫${L.filter(blank).length > B.length ? '前' : '這'} ${B.length} 則的回覆`}</button></div>` : ''}
@@ -3620,6 +3633,7 @@ view.addEventListener('click', async e => {
   if (a === 'later') { if (it) { it.df = Date.now(); save(); render(false, '#h-due'); } return; }
   if (a === 'goqueue') { jump = true; return; }
   if (a === 'newWeek') { newWeek(); return; }
+  if (a === 'revOld') { S.rdays = 90; RSTAR = 0; editing = null; save(); render(false, '#rv-days'); return; }
   if (a === 'revTab') { RTAB = b.dataset.k; editing = null; render(false, `[data-act="revTab"][data-k="${RTAB}"]`); return; }
   if (a === 'packTab') { S.packTab = b.dataset.k; editing = null; save(); render(false, `[data-act="packTab"][data-k="${b.dataset.k}"]`); return; }
   if (a === 'hotPull') { hotPull(); return; }
@@ -3714,7 +3728,7 @@ view.addEventListener('click', async e => {
     if (hasRec(s)) s.off = biz(); else S.staff.splice(i, 1);
     delete S.open['st-' + id]; save(); render(false, '#view h2'); toast(s.off ? `${s.n}改成離職了，紀錄都還在` : `${s.n}刪掉了`, {undo}); return;
   }
-  if (a === 'stBack') { const s = S.staff.find(x => x.id === id), undo = keep('staff'); if (!s) return; delete s.off; save(); render(false, '#view h2'); toast(`${s.n}回到名單了`, {undo}); return; }
+  if (a === 'stBack') { const s = S.staff.find(x => x.id === id), undo = keep('staff'); if (!s) return; if (S.staff.some(x => x !== s && !x.off && x.n === s.n)) { toast(`名單上已經有${s.n}了。先把那位的名字改掉，再讓這位復職`, {sticky: true}); return; } delete s.off; save(); render(false, '#view h2'); toast(`${s.n}回到名單了`, {undo}); return; }
   if (a === 'roleAdd') { const undo = keep('roles', 'staff', 'buf', 'open'), r = putRole(); if (r.no) { toast(r.no); view.querySelector(r.at).focus(); return; } save(); render(false, roleBack(r.w)); toast(r.say, {undo}); return; }
   if (a === 'roleDel') { const undo = keep('roles'), r = S.roles.splice(Number(b.dataset.i), 1)[0]; save(); render(false, 'summary[data-k="roles"]'); toast(`${r ? r.n : '崗位'}刪掉了`, {undo}); return; }
   if (a === 'offDay') {
@@ -4036,6 +4050,7 @@ view.addEventListener('change', e => {
 
 /* 開著的時候：打開、回到這一頁、每半小時，看有沒有該更新的 */
 const autoPull = async () => { if (document.hidden) return; await gmapPull(true); await hotPull(true); hotMerge(true); };
+window.addEventListener('storage', e => { if (e.key === KEY && !LEAVING && pickUp()) { hideToast(); calmRender(); } });      // 別的分頁剛存檔。舊的「復原」會蓋掉新的，一起收掉
 document.addEventListener('visibilitychange', autoPull); setInterval(autoPull, 18e5); setTimeout(autoPull, 1500);
 
 /* ---------- 假資料 ----------
