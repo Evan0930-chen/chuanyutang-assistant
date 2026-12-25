@@ -1,0 +1,5 @@
+graphify-out/
+.claude/
+*備份*.json
+*.xlsx
+*.csv
